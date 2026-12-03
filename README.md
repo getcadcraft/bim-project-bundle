@@ -66,8 +66,11 @@ In Archicad's Python palette (Window › Palettes › Python palette), run `arch
 Publish the **CadCraft bundle** set by hand into a folder, then pack the files:
 
 ```
-python archicad_bundle.py --out . --no-publish --files <folder>\*.ifc <folder>\*.pdf <folder>\*.dwg
+python archicad_bundle.py --out . --no-publish --files <folder>
 ```
+
+`--files` takes files, folders (every `.ifc`, `.pdf` and `.dwg` inside) and patterns such as `<folder>/*.pdf`. On a Mac
+use `python3`, and put a folder name that has spaces in quotes.
 
 ### Options
 
@@ -86,6 +89,7 @@ python archicad_bundle.py --out . --no-publish --files <folder>\*.ifc <folder>\*
 ### Messages
 
 - **"No IFC file was published"**: the set has no IFC item (step 2), or another name (use `--publisher-set`), or it saves the IFC as IFC zip / IFC XML (the bundle needs a plain `.ifc`). The message lists the file types the set did write and what Archicad answered. The script tries a temporary folder, then a folder beside the bundle; if the set keeps its own *Save to* folder, run again with `--publish-dir <that folder>`.
+- **"This Archicad does not offer the publish command"**: this Archicad's JSON API has no `API.PublishPublisherSet`, so the script cannot publish for you. Publish the set by hand (Publisher › Publish) and pack the folder as shown under *If publishing through the API fails*.
 - **No JSON API answers**: Archicad is not open, or it is older than 24.
 
 ## Format

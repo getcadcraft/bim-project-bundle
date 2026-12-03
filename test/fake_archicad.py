@@ -49,6 +49,14 @@ class Fake:
     def __init__(self, a):
         self.a = a
 
+    def _write(self, out):
+        a = self.a
+        shutil.copy(a.ifc, os.path.join(out, "FZK-Haus.ifc"))
+        for stem in ("A-101", "A-102"):
+            shutil.copy(a.pdf, os.path.join(out, stem + ".pdf"))
+        shutil.copy(a.dwg, os.path.join(out, "A-101.dwg"))
+        shutil.copy(a.pdf, os.path.join(out, "Unmatched sheet.pdf"))
+
     def answer(self, cmd, p):
         a = self.a
         if cmd == "API.IsAlive":
@@ -102,15 +110,22 @@ class Fake:
         if cmd == "API.GetAllClassificationsInSystem":
             return {"classificationItems": [{"classificationItem": {"classificationItemId": {"guid": G(7001)}, "id": "Wall", "name": "Wall", "children": [
                 {"classificationItem": {"classificationItemId": {"guid": G(7002)}, "id": "Wall.Partition", "name": "Partition", "children": []}}]}}]}
+        if cmd == "API.PublishPublisherSet" and a.nopublish:   # bim-project-bundle#1: an Archicad whose JSON API has no publish command
+            raise Exception("Command 'API.PublishPublisherSet' not found")
         if cmd == "API.PublishPublisherSet":
             if p.get("publisherSetName") != "CadCraft bundle":
                 raise KeyError("no such publisher set")
-            out = p["outputPath"]
-            shutil.copy(a.ifc, os.path.join(out, "FZK-Haus.ifc"))
-            for stem in ("A-101", "A-102"):
-                shutil.copy(a.pdf, os.path.join(out, stem + ".pdf"))
-            shutil.copy(a.dwg, os.path.join(out, "A-101.dwg"))
-            shutil.copy(a.pdf, os.path.join(out, "Unmatched sheet.pdf"))
+            if a.own:   # the set keeps its own destination: an outputPath is ignored (nothing written there)
+                if "outputPath" in p:
+                    return {}
+                out = a.own
+            else:
+                out = p["outputPath"]
+            if a.late:   # the files land after the command has answered
+                import threading
+                threading.Timer(a.late, lambda: self._write(out)).start()
+                return {}
+            self._write(out)
             return {}
         if cmd == "API.ExecuteAddOnCommand" and not a.old:
             name = p["addOnCommandId"]["commandName"]
@@ -178,6 +193,9 @@ if __name__ == "__main__":
     ap.add_argument("--pdf", required=True)
     ap.add_argument("--dwg", required=True)
     ap.add_argument("--old", action="store_true")
+    ap.add_argument("--nopublish", action="store_true")
+    ap.add_argument("--late", type=float, default=0)
+    ap.add_argument("--own", default="")
     a = ap.parse_args()
     Handler.fake = Fake(a)
     srv = HTTPServer(("127.0.0.1", a.port), Handler)

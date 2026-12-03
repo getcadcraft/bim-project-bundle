@@ -492,6 +492,45 @@ def probe(ac):
             "when": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None).isoformat() + "Z", "results": results, "calls": ac.calls}
 
 
+BUNDLE_EXT = (".ifc", ".pdf", ".dwg")
+
+
+def expand_files(items):
+    """--files arguments → real files. An item may be a file, a folder (every .ifc/.pdf/.dwg inside it), or a pattern such as
+    *.pdf (the shell did not expand it, or this is Windows). A pattern that matches nothing is tried inside the folder named
+    just before it, so `--files <folder> "*.ifc" <folder> "*.pdf"` works. Something that is none of these stops with its name,
+    not a traceback."""
+    import glob
+    out, last_dir, missing = [], None, []
+    for item in items or []:
+        item = os.path.expanduser(item)
+        if os.path.isdir(item):
+            last_dir = item
+            hits = sorted(p for p in _files_in(item) if p.lower().endswith(BUNDLE_EXT))
+            if not hits:
+                missing.append(item + " (a folder with no .ifc, .pdf or .dwg in it)")
+            out += hits
+        elif os.path.isfile(item):
+            out.append(item)
+        elif any(c in item for c in "*?["):
+            hits = sorted(glob.glob(item)) or (sorted(glob.glob(os.path.join(last_dir, item))) if last_dir else [])
+            hits = [p for p in hits if os.path.isfile(p)]
+            if not hits:
+                missing.append(item + " (matches no file)")
+            out += hits
+        else:
+            missing.append(item + " (no such file or folder)")
+    if missing:
+        raise SystemExit("--files: cannot use: " + "; ".join(missing))
+    seen, uniq = set(), []
+    for p in out:
+        p = os.path.abspath(p)
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return uniq
+
+
 def build(ac, args):
     notes = []
     info = safe(lambda: ac.call("GetProductInfo"), notes, "Archicad version") or {}
@@ -541,9 +580,20 @@ def build(ac, args):
                 shutil.copy2(p, dst)
                 published.append(dst)
         if args.files:
-            published += [os.path.abspath(p) for p in args.files]
+            published += expand_files(args.files)
         if not any(p.lower().endswith(".ifc") for p in published):
             seen = sorted({os.path.splitext(p)[1].lower() or "(no extension)" for p in published})
+            no_publish = any(c["command"] == "API.PublishPublisherSet" and not c["ok"] and "not found" in str(c.get("message", "")).lower() for c in ac.calls)
+            if no_publish and not args.no_publish:
+                raise SystemExit(
+                    "This Archicad (%s) does not offer the publish command (API.PublishPublisherSet) in its JSON API, so the script cannot publish for you.\n"
+                    "Export by hand, then pack what you exported:\n"
+                    "  1. File > Save As > IFC (the translator you want), into a folder.\n"
+                    "  2. Publisher: publish the layout PDFs and DWGs into the same folder.\n"
+                    "  3. python3 archicad_bundle.py --no-publish --out . --files <that folder>\n"
+                    "If you run --probe and send probe.json, we can say which Archicad versions do offer it.\n%s"
+                    % (" ".join(x for x in [str(info.get("version", "")), str(info.get("buildNumber", ""))] if x) or "version not reported",
+                       "\n".join("Note: " + n for n in notes)))
             raise SystemExit("No IFC file was published. Check the publisher set \"%s\" has the model as IFC (README.md, Use step 2), "
                              "or pass the IFC with --files, or --publish-dir <the set's own Save-to folder>.\nFiles the set wrote: %s\n%s"
                              % (args.publisher_set, ", ".join(seen) if seen else "none (the IFC must be a plain .ifc, not .ifcZIP or .ifcXML)",
@@ -568,7 +618,7 @@ def main(argv=None):
     ap.add_argument("--publish-dir", help="the folder the publisher set saves to itself (its own Save-to destination); used when publishing into a folder of ours writes nothing")
     ap.add_argument("--wait", type=int, default=20, help="seconds to keep watching for published files after Archicad answers (default 20)")
     ap.add_argument("--no-publish", action="store_true", help="do not publish; use --files instead")
-    ap.add_argument("--files", nargs="*", help="files already exported (IFC, layout PDFs/DWGs) to pack")
+    ap.add_argument("--files", nargs="*", help="files already exported (IFC, layout PDFs/DWGs) to pack: files, folders (every .ifc/.pdf/.dwg inside) or patterns like *.pdf")
     ap.add_argument("--name", help="project name (default: from Archicad)")
     ap.add_argument("--kind", choices=["project", "archive", "template"], default="project")
     ap.add_argument("--translator", default=None, help="the IFC translator's name, written into the manifest")
